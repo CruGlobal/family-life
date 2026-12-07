@@ -66,4 +66,4 @@ export function resetConfig(): void {
   cachedConfig = null
 }
 
-export { default as rollbar } from './rollbar.js'
+export { reportError, flushErrors } from './rollbar.js'

@@ -14,11 +14,8 @@ vi.mock('@/services/index.js', () => ({
 }))
 
 vi.mock('@/config/rollbar.js', () => ({
-  default: {
-    error: vi.fn().mockResolvedValue(undefined),
-    warning: vi.fn().mockResolvedValue(undefined),
-    info: vi.fn().mockResolvedValue(undefined),
-  },
+  reportError: vi.fn(),
+  flushErrors: vi.fn().mockResolvedValue(undefined),
 }))
 
 describe('registrationsToSF handler', () => {
@@ -51,14 +48,64 @@ describe('registrationsToSF handler', () => {
     expect(runRegistrationsToSF).toHaveBeenCalled()
   })
 
-  it('reports errors to rollbar and re-throws on failure', async () => {
+  it('reports nothing on success', async () => {
     const { runRegistrationsToSF } = await import('@/core/orchestrator.js')
-    ;(runRegistrationsToSF as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('Sync failed'))
-
-    const rollbar = (await import('@/config/rollbar.js')).default
+    ;(runRegistrationsToSF as ReturnType<typeof vi.fn>).mockResolvedValue({
+      conferencesProcessed: 1,
+      totalRecords: 2,
+      insertResult: { successCount: 2, errorCount: 0, errors: [] },
+    })
+    const { reportError } = await import('@/config/rollbar.js')
 
     const { handler } = await import('@/handlers/registrations-to-sf.js')
-    await expect(handler({} as never)).rejects.toThrow('Sync failed')
-    expect(rollbar.error).toHaveBeenCalled()
+    await handler({} as never)
+
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it('reports the error, flushes, then re-throws on failure', async () => {
+    const { runRegistrationsToSF } = await import('@/core/orchestrator.js')
+    const failure = new Error('Sync failed')
+    ;(runRegistrationsToSF as ReturnType<typeof vi.fn>).mockRejectedValue(failure)
+
+    const { reportError, flushErrors } = await import('@/config/rollbar.js')
+    let finishFlush: () => void = () => {}
+    ;(flushErrors as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishFlush = resolve
+      })
+    )
+
+    const { handler } = await import('@/handlers/registrations-to-sf.js')
+    let settled = false
+    const run = handler({} as never).finally(() => {
+      settled = true
+    })
+
+    await vi.waitFor(() => expect(flushErrors).toHaveBeenCalled())
+    expect(reportError).toHaveBeenCalledWith(failure)
+    const reportOrder = (reportError as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+    const flushOrder = (flushErrors as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+    expect(reportOrder).toBeLessThan(flushOrder)
+
+    // The handler must not return until the flush is done.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(settled).toBe(false)
+
+    finishFlush()
+    await expect(run).rejects.toThrow('Sync failed')
+    expect(settled).toBe(true)
+  })
+
+  it('wraps a non-Error failure before reporting it', async () => {
+    const { runRegistrationsToSF } = await import('@/core/orchestrator.js')
+    ;(runRegistrationsToSF as ReturnType<typeof vi.fn>).mockRejectedValue('plain string')
+    const { reportError, flushErrors } = await import('@/config/rollbar.js')
+
+    const { handler } = await import('@/handlers/registrations-to-sf.js')
+    await expect(handler({} as never)).rejects.toBe('plain string')
+
+    expect(reportError).toHaveBeenCalledWith(new Error('plain string'))
+    expect(flushErrors).toHaveBeenCalled()
   })
 })
