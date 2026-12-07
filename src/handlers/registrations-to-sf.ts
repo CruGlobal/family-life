@@ -1,7 +1,7 @@
 import type { ScheduledEvent } from 'aws-lambda'
 import { runRegistrationsToSF } from '../core/orchestrator.js'
 import { createServices } from '../services/index.js'
-import { rollbar } from '../config/index.js'
+import { flushErrors, reportError } from '../config/index.js'
 import { logger } from '../utils/logging.js'
 
 export async function handler(_event: ScheduledEvent): Promise<void> {
@@ -18,7 +18,9 @@ export async function handler(_event: ScheduledEvent): Promise<void> {
     })
   } catch (err) {
     logger.error('registrationsToSF handler failed', err)
-    await rollbar.error('registrationsToSF handler failed', err instanceof Error ? err : new Error(String(err)))
+    reportError(err instanceof Error ? err : new Error(String(err)))
+    // Send it before the Lambda freezes, but never wait more than 5 seconds.
+    await flushErrors()
     throw err
   }
 }
