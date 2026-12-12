@@ -23,7 +23,7 @@ Syncs WTR (Weekend to Remember) event registrations from ERT (Event Registration
 **Data flow:** ERT REST API → filter/transform → insert into SF staging object
 
 - `src/index.ts` — Named exports of handlers for Datadog wrapper (e.g., `registrationsToSF`)
-- `src/handlers/registrations-to-sf.ts` — EventBridge entry point, creates services, runs registrationsToSF, reports errors to Rollbar
+- `src/handlers/registrations-to-sf.ts` — EventBridge entry point, creates services, runs registrationsToSF, reports errors to Flightdeck
 - `src/core/orchestrator.ts` — Main registrationsToSF flow: read SSM cursor → find ministry/activity → fetch conferences → process each → update cursor
 - `src/core/conference-processor.ts` — Per-conference: fetch detail, build block lookups, fetch registrations (paginated), transform each registrant, bulk insert to SF
 - `src/core/registration-transformer.ts` — Maps an ERT registrant to a `StagingInvolvementRecord`
@@ -67,7 +67,28 @@ Services are created via `createServices()` which returns a `Services` type used
 
 Config loaded from env vars via `getConfig()` in `src/config/index.ts` (cached after first call). Required env vars: `ERT_BASE_URL`, `ERT_API_KEY`, `SF_LOGIN_URL`, `SF_CLIENT_ID`, `SF_CLIENT_SECRET`, `SSM_LAST_IMPORT_DATE_PARAM`. Use `resetConfig()` in tests to clear the cache.
 
-Rollbar enabled only in `staging`/`production` environments.
+## Error reporting
+
+Errors go to Flightdeck (project FLLAMB), not rollbar.com. Flightdeck speaks Rollbar's protocol, so the app uses the official `rollbar` npm package, pointed at Flightdeck. The Lambda's Terraform (`flightdeck = { project = "FLLAMB", errors = true }`) sets these in stage and production:
+
+| Variable | What it is |
+|---|---|
+| `ROLLBAR_ACCESS_TOKEN` | The server token (SSM parameter, loaded by the secrets wrapper) |
+| `ROLLBAR_ENDPOINT` | Where to send errors (`https://flightdeck.cru.org/api/1/item/`) |
+| `ENVIRONMENT` | `staging` or `production` |
+
+The code version is the git short hash esbuild writes into `process.env.SOURCEMAP_VERSION` at build time (`GIT_SHA` wins if an image ever bakes it in).
+
+All of it lives in `src/config/rollbar.ts`. Each rule below comes from a real mistake:
+
+- **Point the SDK at `ROLLBAR_ENDPOINT`.** Without it, errors go to rollbar.com, where nobody sees them.
+- **Fail closed.** No notifier is built unless the token and the endpoint are both set. Locally and in CI they are absent, and that is normal: nothing is reported and nothing warns. A missing token never fails startup.
+- **Flush before the handler returns.** The handler reports with `reportError(err)`, then `await flushErrors()`, which waits for queued reports but never more than 5 seconds. The SDK's own `wait` has no time limit.
+- **Never pass a raw event or an ERT or Salesforce response** as extra data to `reportError`. They carry tokens and personal data. Pass plain fields only (ids, counts).
+- `captureUncaught` and `captureUnhandledRejections` stay off. The handler catches and reports on its own.
+- Never build your own HTTP error reporter, and never commit a token.
+
+What is reported today: only the error that fails a whole run (the handler's `catch`). That includes a failed conference gather, which aborts the run. A conference whose details fail to fetch is only logged as a warning.
 
 ## Testing
 
