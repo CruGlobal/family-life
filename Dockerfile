@@ -20,15 +20,9 @@ ARG NODE_VERSION=latest
 # Use AWS Lambda Node.js base image for the final image
 FROM public.ecr.aws/lambda/nodejs:${NODE_VERSION}
 
-# Define GitHub Action Build Args
-ARG PROJECT_NAME
-ARG ENVIRONMENT
-ARG BUILD_NUMBER
-
-# Set environment variables for the Lambda function
-ENV PROJECT_NAME=${PROJECT_NAME}
-ENV ENVIRONMENT=${ENVIRONMENT}
-ENV BUILD_NUMBER=${BUILD_NUMBER}
+# PROJECT_NAME and ENVIRONMENT are injected as runtime function env vars by the
+# aws/lambda/app Terraform module, so the image stays environment-neutral: the
+# same bytes run on stage and production. BUILD_NUMBER is unused under v2.
 ENV NODE_OPTIONS=--enable-source-maps
 
 # Set the Lambda task root directory
@@ -45,3 +39,15 @@ CMD ["node_modules/datadog-lambda-js/dist/handler.handler"]
 
 # Copy the built application from the builder stage
 COPY --from=builder /app/dist ./
+
+# Build-once version stamp. It is the only build-baked identity value. Everything else
+# environment-specific arrives at runtime. Last on purpose: nothing earlier needs
+# it, so a new build number invalidates no earlier layer. build-candidate passes
+# --build-arg VERSION=<yyyy-mm-dd>-<n> (build.sh forwards $DOCKER_ARGS);
+# "dev" covers local builds.
+ARG VERSION="dev"
+ENV DD_VERSION=${VERSION}
+# The commit the candidate is built from. src/config/rollbar.ts reports it as
+# the error code_version, so Flightdeck errors line up with release events.
+ARG GIT_SHA=""
+ENV GIT_SHA=${GIT_SHA}
