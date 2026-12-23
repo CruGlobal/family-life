@@ -1,6 +1,7 @@
 name: CI
-# Runs on every pull request. To gate merges on it, mark the "CI" check
-# required in this repo's ruleset (cru-terraform applications/family-life/github.tf).
+# Runs on every pull request. The job name `test` is a required check in this
+# repo's ruleset (cru-terraform applications/family-life/github.tf). Renaming the
+# job blocks every pull request until the ruleset changes to match.
 on:
   pull_request:
 

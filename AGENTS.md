@@ -16,6 +16,19 @@ npm run lint:fix                                  # ESLint with auto-fix
 npm run build                                     # Bundle to dist/handler.js via esbuild
 ```
 
+## The loop
+
+Branch off `main` and open a pull request. This repo's ruleset (cru-terraform `applications/family-life/github.tf`) requires two checks by job name, so don't rename either job:
+
+- `test` in `.github/workflows/ci.yml`: install, typecheck, lint, build and test.
+- `Validate PR Title` in `.github/workflows/conventional-commits.yml`: the title must be a Conventional Commit (`feat:`, `fix:`, `deps:`, `ci:`).
+
+Squash merge. The title becomes the commit subject and the changelog line.
+
+Work items, error reports and release events are in the Flightdeck project `FLLAMB`. Put an item's key (`FLLAMB-12`) in the PR title or the branch name, and the PR moves that item.
+
+A person merges the Dependabot PRs. Auto-merge isn't set up. Don't add it before the ruleset requires both checks, because GitHub would then merge a bump without waiting for its tests. Stage can't catch a bad bump today either (see [Environments](#environments)).
+
 ## What This Does
 
 Syncs WTR (Weekend to Remember) event registrations from ERT (Event Registration Tool) to Salesforce `Staging_Involvement__c`. Runs every 15 minutes via EventBridge.
@@ -101,10 +114,6 @@ What is reported today: only the error that fails a whole run (the handler's `ca
 - Fixture factories (all accept partial overrides): `makeRegistration()`, `makeRegistrant()`, `makeAnswer()` in `registrations.ts`; `makeConferenceDetail()` in `conferences.ts`; `makeBlockLookups()` in `blocks.ts`.
 - Service tests mock `global.fetch` (ERT, SF) and `@aws-sdk/client-ssm` (SSM) via `vi.mock`.
 
-## CI
-
-`.github/workflows/ci.yml` runs install, typecheck, lint, build and test on every pull request. It does not block a merge until the `CI` check is made required in this repo's ruleset (cru-terraform `applications/family-life/github.tf`). Dependabot auto-merge is deliberately not set up until then, so dependency bumps never merge untested.
-
 ## Build
 
 - Docker-based Lambda image, built by `build.sh` (forwards `$DOCKER_ARGS`)
@@ -120,13 +129,34 @@ This app is on Cru's **Pipeline v2**. The image is built **once** from `main`, a
 - **A build makes a candidate, and the candidate deploys to stage on its own.** Start one on demand with `cru app build -n family-life` (or `gh workflow run pipeline-v2.yml --ref main`), or wait for the nightly build. If `main` has not moved, the build reuses the existing candidate instead of rebuilding.
 - **A green pipeline run is not a deployed candidate.** The `Deploy to release-candidate` job only asks the deploy gate (`deploys.cru.org/gate`) to start `deploy-candidate.yml` in [`cru-deploy`](https://github.com/CruGlobal/cru-deploy). The deploy itself is a separate run in that repo: `gh run list -R CruGlobal/cru-deploy --workflow deploy-candidate.yml`.
 - **Promote to production** with `cru app promote -n family-life`. It ships the candidate stage is running. The CLI signs you in with Okta and sends the request through the deploy gate, which allows it only for the developers listed in this app's Terraform in `cru-terraform`. Push access to this repo does not count.
-- **Roll back** with `cru app rollback -n family-life <release>`, also through the deploy gate.
+- **Roll back** with `cru app rollback -n family-life <release>`, also through the deploy gate. `<release>` is a `release-*` tag or just its build number. `cru app deploys -n family-life --env production` lists them.
+- **Ship one urgent fix** with `cru app hotfix -n family-life <commit>` when `main` holds other work that isn't ready for production. Merge the fix to `main` first. The hotfix puts only that commit on top of the release production runs, builds it and deploys it to stage. Then promote as usual.
 - **Check what is running** with `cru app status -n family-life` (stage and production) or `cru app deploys -n family-life`.
+- **Deploys, promotes and failed builds are announced in Slack**, in the deploy notifications channel.
+- **There is no migration step.** The app has no database of its own.
 - **`release-*` image tags are permanent.** They are the deploy history. There is no Release Please and no `CHANGELOG.md` bump. The PR title (a Conventional Commit, checked by `Validate PR Title` in `conventional-commits.yml`) becomes the squash commit subject and feeds `deploys.cru.org/changelog`.
 
 ### The image is environment-neutral
 
 The build bakes in two identity values, both the same in every environment: `DD_VERSION` (from the Dockerfile `ARG VERSION`, which the v2 build sets to the build stamp) and `GIT_SHA` (the commit the candidate is built from). Everything else that differs by environment arrives at **runtime**. The `aws/lambda/app` Terraform module sets `PROJECT_NAME` and `ENVIRONMENT` as function env vars, and the secrets-lambda-extension loads the `/ecs/family-life/<env>/*` SSM parameters into the environment at cold start. Do **not** re-add `ARG`/`ENV` lines for `PROJECT_NAME`, `ENVIRONMENT` or `BUILD_NUMBER` to the Dockerfile. That would bake an environment into the image and break build-once/promote.
+
+## Infrastructure & secrets
+
+The Terraform is in `CruGlobal/cru-terraform` under `applications/family-life/`: repo settings and the image registry at the top, and the function, its schedule and its settings in `stage/` and `prod/`. Changes there need a DevOps review.
+
+Secrets live in the platform, never in a file in this repo:
+
+```bash
+cru app secrets read -n family-life -e <staging|production> --keys <KEY>
+cru app secrets create -n family-life -e <staging|production> -k <KEY> -v -   # value on stdin
+```
+
+A changed secret reaches the function at its next cold start. A copy that is still warm keeps the old value.
+
+## Do not
+
+- Add a `push:` trigger to `pipeline-v2.yml`.
+- Remove the `VERSION` or `GIT_SHA` build args from the Dockerfile, or `$DOCKER_ARGS` from `build.sh`. The pipeline passes its tags and the version through them.
 
 ## Conventions
 
@@ -160,7 +190,7 @@ ERT API error 401 for /integrations/conferences: Invalid authorization code: ...
 
 Because the cursor is only written after a successful insert, `/parameters/family-life/stage/ERTSyncLastImportDate` is frozen at `2026-04-28T15:00:07.484Z`. **Consequence: a candidate that deploys to stage verifies nothing,** because every run dies at ERT before it reaches new code. Under Pipeline v1, PRs #20, #21 and #22 were all labeled `On Staging` and deployed to stage without ever executing there.
 
-**Reading stage logs.** The `family-life-stage` SSO role has no CloudWatch permissions at all (`GetMetricStatistics`, `DescribeLogGroups`, `DescribeLogStreams`, `FilterLogEvents` all denied). Use the invoke log tail instead:
+**Reading logs.** Both environments send their logs to Datadog: `service:family-life env:stage` and `service:family-life env:prod`. Nothing goes to CloudWatch, and the `family-life-stage` SSO role has no CloudWatch permissions anyway. To run the stage function once and see its log right away, use the invoke log tail:
 
 ```bash
 aws lambda invoke --function-name family-life-stage-registrationsToSF \
@@ -179,9 +209,14 @@ Credentials from `cru app secrets read -e production --keys ...` into a file, th
 
 Stale references a reader (human or agent) may still trip over:
 
-- **The `staging` branch and the `On Staging` label are retired.** Pipeline v2 has no long-lived `staging` branch and no merge-bot. Deploys go through `cru-deploy`, not a branch merge. The branch may still exist on the remote until it is deleted. Do not merge into it or add the label.
+- **The `staging` branch and the `On Staging` label are retired.** Pipeline v2 has no long-lived `staging` branch and no merge-bot. Deploys go through `cru-deploy`, not a branch merge. The branch may still exist on the remote until it is deleted. Do not merge into it or add the label: the branch still has the old workflow, so a push to it starts a v1 build and deploy.
 - **No `build-deploy-lambda.yml`, no `merge-bot.yml`.** The v1 build and deploy workflow and the merge-bot config were removed when the app moved to v2. The only build workflow is `pipeline-v2.yml`.
 - **Older PRs and commit messages describe the v1 flow** (label a PR `On Staging` to deploy stage, merge to `main` to deploy production). That flow no longer applies.
+- **`version` in `package.json`** never changes. Releases are the `release-*` image tags.
+
+## If you're not sure what to do
+
+Ask before you guess. Open a ticket with DevOps Engineering for anything about the pipeline, the Terraform or secrets.
 
 ## Assumed Roles
 

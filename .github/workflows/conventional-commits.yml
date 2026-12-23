@@ -7,15 +7,14 @@ name: Conventional Commits
 # is no Release Please here; v2 versions releases by `release-*` image tag, so
 # the type does not drive a version bump — it drives readability.
 #
-# Scope is optional (both `fix:` and `fix(worker):` are accepted). `deps`, `ci`
-# and `docker` are allowed so Dependabot's commit-message prefixes
+# Scope is optional (both `fix:` and `fix(worker):` are accepted). `deps` and
+# `ci` are allowed so Dependabot's commit-message prefixes
 # (.github/dependabot.yml) pass this check; without them a Dependabot PR titled
 # with one of those prefixes would fail the check.
 #
-# The job NAME ("Validate PR Title") is the status-check context. Keep it stable:
-# it is the name to list in the app's cru-terraform ruleset `required_checks`
-# once the branch gate is turned on, and renaming it would silently drop that
-# gate.
+# The job NAME ("Validate PR Title") is a required check in this repo's ruleset
+# (cru-terraform applications/family-life/github.tf). Renaming the job blocks
+# every pull request until the ruleset changes to match.
 on:
   pull_request:
     types:

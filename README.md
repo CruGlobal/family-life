@@ -16,4 +16,6 @@ image, which deploys to stage on its own. Promote it to production with `cru app
 through the deploy gate) and roll back with `cru app rollback -n family-life <release>`. Check what is running with
 `cru app status -n family-life`. See [AGENTS.md](./AGENTS.md#how-this-app-ships) for the full flow.
 
-Terraform is responsible for creating the permissions which GitHub uses to build and deploy the Lambda.
+## Infrastructure
+The Terraform is in `CruGlobal/cru-terraform` under `applications/family-life/`. It creates the function, its schedule, its
+settings and the permissions GitHub uses to build and deploy it.
