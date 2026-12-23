@@ -20,9 +20,10 @@ export function createErrorReporter(): Rollbar | null {
     // Without it the SDK sends to rollbar.com, where nobody sees the errors.
     endpoint: ROLLBAR_ENDPOINT,
     environment: process.env.ENVIRONMENT,
-    // GIT_SHA wins if an image ever bakes it in. Otherwise the git short hash
-    // esbuild writes in at build time. Keep `process.env.SOURCEMAP_VERSION`
-    // spelled out like this: esbuild only replaces that exact expression.
+    // GIT_SHA is the commit the pipeline built the image from. A local build has
+    // none, so it falls back to the git short hash esbuild writes in at build
+    // time. Keep `process.env.SOURCEMAP_VERSION` spelled out like this: esbuild
+    // only replaces that exact expression.
     codeVersion: process.env.GIT_SHA || process.env.SOURCEMAP_VERSION || undefined
   })
 }

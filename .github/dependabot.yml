@@ -1,0 +1,41 @@
+# Dependency updates for this app: minor + patch grouped per ecosystem; majors
+# get their own PR. Every PR is merged by a person (no auto-merge yet).
+#
+# There is no `docker` entry on purpose. Dependabot reads FROM lines without
+# building, and ours take the Node version from a build arg (build.sh passes the
+# one in .tool-versions) or use `latest`, so it would watch nothing. Bump Node in
+# .tool-versions by hand.
+version: 2
+
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
